@@ -107,6 +107,7 @@ export type {
 } from './contract/input.ts'
 export type { ArbitrateKey, ArbitrateOutcome, DraftInput, DraftQuote, DraftReference, DraftSnapshot, ReferenceInsert, TokenSpan } from './contract/draft-editor.ts'
 export type { ComposerBlock, ComposerBlocks } from './contract/composer-blocks.ts'
+export type { ConversationDraftIndex } from './draft-presence.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -114,6 +115,8 @@ declare module '@deepseek-ai/cordis' {
     conversation: import('./service.ts').IConversation
     /** Target-neutral Conversation registries and per-Session assembly. */
     uiConversation: import('./conversation/assembly.ts').UiConversation
+    /** Session ids with nonblank unsent draft text across mounted and saved conversations. */
+    conversationDrafts: import('./draft-presence.ts').ConversationDraftIndex
   }
 }
 

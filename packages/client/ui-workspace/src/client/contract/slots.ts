@@ -325,6 +325,8 @@ export type WorkspaceBrowserInjected = {
   hooks: DirectoryPickingInjected['hooks'] & {
     /** Number of entries in the header's action list; the header renders the list only while it holds one. */
     headerActionCount: HostObservable<number>
+    /** Session ids whose nonblank unsent draft fronts its group and the flat list. */
+    draftSessionIds: HostObservable<ReadonlySet<SessionId>>
     workspaceActionRequest: HostObservable<WorkspaceActionRequest | null>
     /** Instance id of the element that opened the shared context menu. */
     contextMenuOpener: HostObservable<string | null>

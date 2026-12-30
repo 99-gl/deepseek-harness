@@ -72,6 +72,8 @@ export interface SessionNode {
   failed: boolean
   /** In the registry-global pin set: leads its section, reorderable only among pinned rows. */
   pinned: boolean
+  /** Nonblank unsent draft text, or omitted for false; draft rows front non-draft pins, with pinned drafts first. */
+  draft?: boolean
   /** In the registry-global archive set: shown grayed in place and not openable. */
   archived: boolean
   updatedAt: number
@@ -262,6 +264,8 @@ function sessionVisible(
 export interface SessionRowState {
   /** Registry-global pin ids; pinned rows lead their section in the local order. */
   pinnedSessionIds: readonly SessionId[]
+  /** Session ids with nonblank unsent draft text; their rows front the pinned and ordinary sections. */
+  draftSessionIds?: ReadonlySet<SessionId>
   /** Archive set; members keep their slots and show grayed while visible. */
   archivedSessionIds: readonly SessionId[]
   /** Archived-row visibility choice applied to lists and search alike. */
@@ -269,23 +273,31 @@ export interface SessionRowState {
 }
 
 /**
- * Keep the visible New Session placeholder first, then partition pinned and
- * ordinary rows without changing either partition's caller order.
+ * Keep the visible New Session placeholder first, then partition pinned drafts,
+ * ordinary drafts, pinned rows, and ordinary rows without changing any
+ * partition's caller order.
  */
 function sectionMembers(
   members: readonly SessionSummary[],
   pinned: ReadonlySet<SessionId>,
   archived: ReadonlySet<SessionId>,
+  drafts: ReadonlySet<SessionId> = NO_SESSIONS,
 ): SessionSummary[] {
   const placeholders: SessionSummary[] = []
+  const draftPinned: SessionSummary[] = []
+  const draftOrdinary: SessionSummary[] = []
   const leading: SessionSummary[] = []
   const rest: SessionSummary[] = []
   for (const member of members) {
     if (member.blank) placeholders.push(member)
+    else if (!archived.has(member.id) && drafts.has(member.id)) {
+      if (pinned.has(member.id)) draftPinned.push(member)
+      else draftOrdinary.push(member)
+    }
     else if (!archived.has(member.id) && pinned.has(member.id)) leading.push(member)
     else rest.push(member)
   }
-  return [...placeholders, ...leading, ...rest]
+  return [...placeholders, ...draftPinned, ...draftOrdinary, ...leading, ...rest]
 }
 
 /**
@@ -402,6 +414,7 @@ function sessionNode(
   statuses: SessionStatuses,
   pinned: ReadonlySet<SessionId>,
   archived: ReadonlySet<SessionId>,
+  drafts: ReadonlySet<SessionId>,
 ): SessionNode {
   const status = statuses.get(s.id)
   const pendingInteraction = visiblePendingKind(status?.pendingInteraction?.kind)
@@ -416,6 +429,7 @@ function sessionNode(
     completed: status?.completionUnread === true,
     failed: status?.completionFailed === true,
     pinned: !archived.has(s.id) && pinned.has(s.id),
+    draft: !s.blank && !archived.has(s.id) && drafts.has(s.id),
     archived: archived.has(s.id),
     updatedAt: s.updatedAt,
     ...(root === undefined || root === '' ? {} : { cwd: root }),
@@ -428,7 +442,8 @@ function sessionNode(
  *
  * Every group shows, except that the archived-only filter drops groups
  * without visible members; sessions populate under expanded groups with
- * pinned rows leading in the selected local order. Blank sessions are
+ * draft rows first, then pinned and ordinary rows in the selected local order.
+ * Each partition keeps pinned rows before ordinary rows. Blank sessions are
  * excluded except for the selected provisional New Session row; archived
  * sessions keep their slots and appear per the archived filter. Content
  * search lives outside this derivation (see {@link deriveSearchResults}).
@@ -448,6 +463,7 @@ export function deriveGroups(
 ): GroupNode[] {
   const archived = new Set(rowState.archivedSessionIds)
   const pinned = new Set(rowState.pinnedSessionIds)
+  const drafts = rowState.draftSessionIds ?? NO_SESSIONS
   const expandedGroups = new Set(view.expandedGroups)
   const current = currentRowSessionId(list)
   const currentGroup = current === undefined
@@ -466,8 +482,8 @@ export function deriveGroups(
       expanded,
       containsCurrent: g.key === currentGroup,
       sessions: expanded
-        ? sectionMembers(g.sessions, pinned, archived)
-          .map(session => sessionNode(session, list, statuses, pinned, archived))
+        ? sectionMembers(g.sessions, pinned, archived, drafts)
+          .map(session => sessionNode(session, list, statuses, pinned, archived, drafts))
         : [],
     })
   }
@@ -505,7 +521,7 @@ export function visibleSessionIds(
 
 /**
  * Derive flat rows from the browser's complete ordered Session ids, with
- * pinned rows fronted ahead of the supplied order.
+ * draft rows fronted ahead of the supplied order, then pinned rows.
  * @param list - sessions list snapshot used to select the ids.
  * @param sessionIds - complete account members in the selected order, including hidden archives.
  * @param rowState - registry-global pin and archive sets plus the archived filter.
@@ -520,6 +536,7 @@ export function deriveFlat(
 ): SessionNode[] {
   const archived = new Set(rowState.archivedSessionIds)
   const pinned = new Set(rowState.pinnedSessionIds)
+  const drafts = rowState.draftSessionIds ?? NO_SESSIONS
   const current = currentRowSessionId(list)
   const members = sessionIds.flatMap((id) => {
     const session = list.byId[id]
@@ -527,8 +544,8 @@ export function deriveFlat(
       ? [session]
       : []
   })
-  return sectionMembers(members, pinned, archived)
-    .map(session => sessionNode(session, list, statuses, pinned, archived))
+  return sectionMembers(members, pinned, archived, drafts)
+    .map(session => sessionNode(session, list, statuses, pinned, archived, drafts))
 }
 
 /** Display label of each Session's Workspace: its first Workspace's title, else its cwd label. */
@@ -695,7 +712,7 @@ export function deriveSearchResults(
     items: [...ordered.values()].slice(0, limit).map((summary) => {
       const match = contentBySession.get(summary.id)
       // Search shows no pinned block, so the row's facts match an unpinned list row.
-      const node = sessionNode(summary, list, statuses, NO_SESSIONS, archived)
+      const node = sessionNode(summary, list, statuses, NO_SESSIONS, archived, NO_SESSIONS)
       return {
         ...node,
         // A Session the list has not read a title for yet shows the title the search index holds.

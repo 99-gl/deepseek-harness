@@ -583,8 +583,12 @@ describe('Conversation inject API', () => {
 
     const mirrored: string[] = []
     const unbind = injected.bindDraftPersistence(draft => mirrored.push(draft.text))
+    const draftIndex = b.runtime.ctx.get('conversationDrafts')!
     actions.setDraft('mirrored text')
     expect(mirrored).toEqual(['mirrored text'])
+    expect(draftIndex.getSnapshot().has(ROOT)).toBe(true)
+    actions.setDraft('')
+    expect(draftIndex.getSnapshot().has(ROOT)).toBe(false)
     unbind()
     expect(b.inputApi(ROOT).state).toBe(state)
 

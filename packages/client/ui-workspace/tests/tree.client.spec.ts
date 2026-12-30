@@ -101,10 +101,12 @@ const status = (
 const archived = (...ids: string[]): readonly SessionId[] => ids.map(sid)
 const rowState = (options: {
   pinned?: readonly string[]
+  draft?: readonly string[]
   archived?: readonly string[]
   archivedFilter?: ArchivedFilter
 } = {}) => ({
   pinnedSessionIds: (options.pinned ?? []).map(sid),
+  draftSessionIds: new Set((options.draft ?? []).map(sid)),
   archivedSessionIds: (options.archived ?? []).map(sid),
   archivedFilter: options.archivedFilter ?? 'default' as const,
 })
@@ -159,6 +161,52 @@ describe('Session ordering', () => {
         view([mode === 'workspace' ? 'alpha' : UNGROUPED_KEY], order),
       )[0]!.sessions
     expect(rows.map(row => row.id)).toEqual([sid('blank'), sid('pin'), sid('ordinary')])
+  })
+
+  it.each(['workspace', 'ungrouped', 'flat'] as const)(
+    'fronts draft rows before pinned and ordinary rows in %s', (mode) => {
+      const sessions = withMain(list(
+        summary('ordinary', 50),
+        summary('pinned', 40),
+        summary('draft-pinned', 30),
+        summary('draft', 20),
+        summary('draft-archived', 60),
+        { ...summary('blank', 0), blank: true },
+      ), sid('blank'))
+      const order = pinCurrentBlank(
+        [sid('draft'), sid('draft-archived'), sid('ordinary'), sid('draft-pinned'), sid('blank'), sid('pinned')],
+        sid('blank'),
+      )
+      const state = rowState({
+        pinned: ['draft-pinned', 'pinned'],
+        draft: ['draft', 'draft-pinned', 'draft-archived', 'blank'],
+        archived: ['draft-archived'],
+        archivedFilter: 'show',
+      })
+      const rows = mode === 'flat'
+        ? deriveFlat(sessions, order, state, noAttention)
+        : deriveGroups(
+          sessions,
+          mode === 'workspace' ? [workspace('alpha', order)] : [],
+          state,
+          noAttention,
+          view([mode === 'workspace' ? 'alpha' : UNGROUPED_KEY], order),
+        )[0]!.sessions
+      expect(rows.map(row => row.id)).toEqual([
+        sid('blank'), sid('draft-pinned'), sid('draft'), sid('pinned'), sid('draft-archived'), sid('ordinary'),
+      ])
+      expect(rows.map(row => row.draft)).toEqual([false, true, true, false, false, false])
+    })
+
+  it('keeps the existing order when draft membership is not supplied', () => {
+    const sessions = list(summary('ordinary', 20), summary('pinned', 10), summary('draft', 5))
+    const state = {
+      pinnedSessionIds: [sid('pinned')],
+      archivedSessionIds: [],
+      archivedFilter: 'default' as const,
+    }
+    expect(deriveFlat(sessions, [sid('ordinary'), sid('draft'), sid('pinned')], state, noAttention).map(row => row.id))
+      .toEqual([sid('pinned'), sid('ordinary'), sid('draft')])
   })
 
   it('orders known members by recency with a stable identity tie-break', () => {
@@ -896,7 +944,7 @@ describe('deriveSearchResults', () => {
           completed: false, failed: false,
           archived: false,
           // Search rows carry the list row facts the hover card shows.
-          blank: false, pinned: false, updatedAt: 30, cwd: '/projects/a',
+          blank: false, pinned: false, draft: false, updatedAt: 30, cwd: '/projects/a',
         },
         {
           id: workspaceHit.id,
@@ -907,7 +955,7 @@ describe('deriveSearchResults', () => {
           runningSubagentCount: 0,
           completed: false, failed: false,
           archived: false,
-          blank: false, pinned: false, updatedAt: 20, cwd: '/projects/b',
+          blank: false, pinned: false, draft: false, updatedAt: 20, cwd: '/projects/b',
         },
         {
           id: contentHit.id,
@@ -917,7 +965,7 @@ describe('deriveSearchResults', () => {
           runningSubagentCount: 0,
           completed: false, failed: false,
           archived: false,
-          blank: false, pinned: false, updatedAt: 10, cwd: '/projects/c',
+          blank: false, pinned: false, draft: false, updatedAt: 10, cwd: '/projects/c',
           field: 'response',
           snippet: 'body needle excerpt',
           highlights: [],

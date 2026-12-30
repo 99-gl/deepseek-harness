@@ -32,6 +32,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 // Type-only: pulls the useSessionStatus root standard-hook merge.
 import type {} from '@deepseek-ai/dsh-client-ui-session-status/client'
+// Type-only: pulls the optional conversationDrafts service merge.
+import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import {
   type ArchiveSessionInjected, type DirectoryFlowSlotName, type EditProjectDialogInjected, type ForkSessionInjected,
   menuOpenStateFactory, type PinSessionInjected, type SessionArchiveConfirmInjected, type SessionArchiveConfirmRequest,
@@ -159,6 +161,19 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
   const viewInstance = viewHandle.create()
   const viewStore: typeof viewHandle = { ...viewHandle, create: () => viewInstance }
   const rowToast = createSnapshotStore<RowToastState | null>(null)
+  const draftSessionIds = createSnapshotStore<ReadonlySet<SessionId>>(new Set())
+  ctx.inject(['conversationDrafts'], (scope) => {
+    scope.effect(() => {
+      const drafts = scope.conversationDrafts
+      const publish = (): void => { draftSessionIds.set(drafts.getSnapshot()) }
+      publish()
+      const unsubscribe = drafts.subscribe(publish)
+      return () => {
+        unsubscribe()
+        draftSessionIds.set(new Set())
+      }
+    }, 'ui-workspace: draft session priority')
+  })
   let toastSeq = 0
   const notify = (toast: RowToast): void => { rowToast.set({ ...toast, seq: ++toastSeq }) }
   // The Edit workspace dialog answers one request at a time; a later request replaces an open one.
@@ -423,7 +438,7 @@ export function apply(ctx: Context, config: SyncedConfig<WorkspaceNavigationConf
     closeAddWorkspace: shortcutControls.closeAdd,
     setDirectoryBusy: shortcutControls.directoryBusy,
     hooks: { workspaceActionRequest, contextMenuOpener: ctx.contextMenus.opener, directoryFlow: browserFlowSource, hostInfo,
-      headerActionCount,
+      headerActionCount, draftSessionIds,
       searchRetryMs: config.searchRetryMs, searchRetryMaxMs: config.searchRetryMaxMs,
       workspaceShortcuts: shortcutControls.state, shortcuts: ctx.shortcuts.catalog },
   })

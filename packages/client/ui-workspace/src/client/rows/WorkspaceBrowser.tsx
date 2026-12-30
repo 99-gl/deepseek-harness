@@ -193,13 +193,27 @@ function ViewOptionsMenu({ groupBy, orderBy, archivedFilter, onGroupPick, onOrde
   )
 }
 
+/** Visible ordering partition of one Session row; drops stay inside one partition. */
+type SessionPartition = 'blank' | 'draft-pinned' | 'draft' | 'pinned' | 'ordinary'
+
+function sessionPartition(row: SessionNode): SessionPartition {
+  if (row.blank) return 'blank'
+  if (row.draft) return row.pinned ? 'draft-pinned' : 'draft'
+  return row.pinned ? 'pinned' : 'ordinary'
+}
+
+/** The current blank remains the drop anchor ordinary rows had before draft priority. */
+function sessionDragPartition(row: SessionNode): SessionPartition {
+  return row.blank ? 'ordinary' : sessionPartition(row)
+}
+
 /** In-flight root-row drag: source identity plus the current insert marker. */
 interface DragState {
   /** Workspace id, or {@link UNGROUPED_KEY} for the browser-local loose-session account. */
   accountKey: string
   sessionId: SessionNode['id']
-  /** Source row was pinned at drag start; drop targets share the pinned block. */
-  pinned: boolean
+  /** Source row's visible ordering partition at drag start; drop targets share it. */
+  partition: SessionPartition
   /** Row the marker sits on and which half (insert above/below it). */
   over: { id: SessionNode['id']; half: 'before' | 'after' } | null
 }
@@ -213,10 +227,11 @@ function sessionDragOrder(
 ): SessionId[] | undefined {
   const source = rows.find(row => row.id === drag.sessionId)
   const target = rows.find(row => row.id === over.id)
-  if (source === undefined || target === undefined || source.blank
-    || source.pinned !== drag.pinned || target.pinned !== drag.pinned
+  if (source === undefined || target === undefined || source.blank) return
+  const partition = sessionDragPartition(source)
+  if (drag.partition !== partition || sessionDragPartition(target) !== partition
     || source.id === target.id || !order.includes(source.id)) return
-  const section = rows.filter(row => row.pinned === drag.pinned)
+  const section = rows.filter(row => sessionDragPartition(row) === partition)
   const sourceIndex = section.findIndex(row => row.id === source.id)
   const withoutSource = section.filter(row => row.id !== source.id)
   const insertAt = withoutSource.findIndex(row => row.id === target.id) + (over.half === 'after' ? 1 : 0)
@@ -590,16 +605,16 @@ function SessionTree({
           </div>
         )}
         {sessions.map((node) => {
-        // Session drag never leaves its browser-local account, and pinned
-        // rows reorder only within their leading pinned block.
+        // Session drag never leaves its browser-local account or visible partition.
           const sameGroupDrag = drag !== null && drag.accountKey === group.key
-          const compatibleTarget = sameGroupDrag && drag.pinned === node.pinned
+          const partition = sessionDragPartition(node)
+          const compatibleTarget = sameGroupDrag && drag.partition === partition
           const normalizeHalf = (half: 'before' | 'after'): 'before' | 'after' =>
             node.blank ? 'after' : half
           const dragProps = {
             start: () => {
               sessionDropCommitted.current = false
-              setDrag({ accountKey: group.key, sessionId: node.id, pinned: node.pinned, over: null })
+              setDrag({ accountKey: group.key, sessionId: node.id, partition, over: null })
             },
             active: compatibleTarget,
             marker: sameGroupDrag && drag.over?.id === node.id ? drag.over.half : null,
@@ -749,7 +764,7 @@ function FlatList({
           <EmptySessions rowState={rowState} onLeaveArchivedOnly={onLeaveArchivedOnly} t={t} />
         )}
         {rows.map((node) => {
-          const active = drag !== null && drag.pinned === node.pinned
+          const active = drag !== null && drag.partition === sessionDragPartition(node)
           const normalizeHalf = (half: 'before' | 'after'): 'before' | 'after' =>
             node.blank ? 'after' : half
           return (
@@ -768,7 +783,7 @@ function FlatList({
               drag={{
                 start: () => {
                   dropCommitted.current = false
-                  setDrag({ accountKey: FLAT_SESSION_ORDER_KEY, sessionId: node.id, pinned: node.pinned, over: null })
+                  setDrag({ accountKey: FLAT_SESSION_ORDER_KEY, sessionId: node.id, partition: sessionDragPartition(node), over: null })
                 },
                 active,
                 marker: active && drag.over?.id === node.id ? drag.over.half : null,
@@ -971,6 +986,7 @@ export function WorkspaceBrowser({
   searchResultLimit,
   useDirectoryFlow,
   useHeaderActionCount,
+  useDraftSessionIds,
   useHostInfo,
   useSearchRetryMs,
   useSearchRetryMaxMs,
@@ -1007,6 +1023,7 @@ export function WorkspaceBrowser({
   const workspaceStreamState = useWorkspaces(state => state.state)
   const archivedSessionIds = useWorkspaces(state => state.archivedSessionIds)
   const pinnedSessionIds = useWorkspaces(state => state.pinnedSessionIds)
+  const draftSessionIds = useDraftSessionIds(ids => ids)
   // Live occupancy of this surface's directory-flow hole (the same source the
   // flow reads): a composition without a picking affordance can add nothing.
   const directoryFlowAvailable = useDirectoryFlow(occupied => occupied)
@@ -1042,8 +1059,8 @@ export function WorkspaceBrowser({
     [archivedSessionIds, pinnedSessionIds],
   )
   const rowState = useMemo<SessionRowState>(
-    () => ({ ...orderState, archivedFilter }),
-    [orderState, archivedFilter],
+    () => ({ ...orderState, archivedFilter, draftSessionIds }),
+    [orderState, archivedFilter, draftSessionIds],
   )
   const flatMemberIds = useMemo(() => sessionMemberIds(list), [list])
   const orderedWorkspaces = useMemo(() => workspaces.map((workspace) => {

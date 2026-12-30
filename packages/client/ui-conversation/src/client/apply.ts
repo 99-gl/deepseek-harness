@@ -30,6 +30,7 @@ import type {
 import type { InputNotice } from './contract/input.ts'
 import type { ReferenceInsert } from './contract/draft-editor.ts'
 import { createConversationStore, readConversationViewPreference } from './stores.ts'
+import { ConversationDrafts } from './draft-presence.ts'
 import { formatFileMention } from '@deepseek-ai/dsh-file-reference/grammar'
 import { workspaceTitleOf } from '@deepseek-ai/dsh-util-workspace-path'
 import { ConversationController, UnsupportedImageMediaTypeError, isImageMediaType } from './service.ts'
@@ -150,6 +151,7 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
   const fileUploadLimit = config.maxConcurrentFileUploads
   const workspaceNavigation = ctx.get('uiWorkspace') as WorkspaceNavigation
   const uiConversation = new UiConversation(ctx, sessions)
+  const draftPresence = new ConversationDrafts(ctx)
   uiConversation.userText.register(sessionReferenceRule)
   uiConversation.userText.register(collapseWhitespaceRule)
   uiConversation.userText.register(trimWhitespaceRule)
@@ -436,7 +438,13 @@ export function apply(ctx: Context, config: SyncedConfig<ConversationConfig>): v
             subscribe: subscribeInspection,
           },
         },
-        bindDraftPersistence: write => inputHub.shell(sessionId).bindDraftPersistence(write),
+        bindDraftPersistence: (write) => {
+          const shell = inputHub.shell(sessionId)
+          return shell.bindDraftPersistence((draft) => {
+            draftPresence.record(sessionId, draft)
+            write(draft)
+          })
+        },
         openView,
       }
     },

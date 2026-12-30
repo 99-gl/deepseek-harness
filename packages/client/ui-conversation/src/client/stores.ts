@@ -5,7 +5,8 @@ import type { ConversationFocus, ConversationStoreState, ConversationViewRequest
 import type { DraftInput, DraftSnapshot } from './contract/draft-editor.ts'
 import { parseStoredDraft } from './draft.ts'
 
-const CONVERSATION_STORE_KEY = 'dsh.conversation'
+/** Browser-local storage prefix shared with the live draft index. */
+export const CONVERSATION_STORE_KEY = 'dsh.conversation'
 
 /** Declared write set for the Conversation shell. */
 type ConversationActions = {

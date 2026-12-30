@@ -179,6 +179,7 @@ function mount(overrides: Partial<WorkspaceBrowserProps> = {}) {
     createWorkspace: vi.fn(async () => workspace('created', [])),
     useDirectoryFlow: bindSnapshotSelector({ getSnapshot: () => true, subscribe: () => () => {} }),
     useHeaderActionCount: select => select(0),
+    useDraftSessionIds: hook<ReadonlySet<SessionId>>(new Set()),
     useHostInfo: selector => selector({ home: undefined, isLoopback: true }),
     useSearchRetryMs: selector => selector(2000),
     useSearchRetryMaxMs: selector => selector(30_000),
@@ -797,6 +798,107 @@ describe('WorkspaceBrowser', () => {
       expect.stringContaining('three'),
       expect.stringContaining('one'),
     ])
+  })
+
+  it('fronts draft rows in grouped and flat views and updates them in place', () => {
+    const drafts = createSnapshotStore<ReadonlySet<SessionId>>(new Set())
+    const sessions = sessionState([
+      summary('one', 4), summary('two', 3), summary('three', 2), summary('four', 1),
+    ])
+    const b = mount({
+      useSessions: hook(sessions),
+      useWorkspaces: hook(workspaceState(
+        [workspace('alpha', ['one', 'two', 'three', 'four'])], [], [sid('two')],
+      )),
+      useDraftSessionIds: bindSnapshotSelector(drafts),
+    })
+    fireEvent.click(screen.getByText('alpha'))
+    const grouped = () => screen.getAllByRole('treeitem').slice(1).map(row => row.textContent)
+    act(() => { drafts.set(new Set([sid('two'), sid('four')])) })
+    expect(grouped()).toEqual([
+      expect.stringContaining('two'), expect.stringContaining('four'),
+      expect.stringContaining('one'), expect.stringContaining('three'),
+    ])
+
+    act(() => { drafts.set(new Set([sid('three')])) })
+    expect(grouped()).toEqual([
+      expect.stringContaining('three'), expect.stringContaining('two'),
+      expect.stringContaining('one'), expect.stringContaining('four'),
+    ])
+
+    fireEvent.click(screen.getByRole('button', { name: '视图选项' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '单列表' }))
+    expect(screen.getAllByRole('treeitem').map(row => row.textContent)).toEqual([
+      expect.stringContaining('three'), expect.stringContaining('two'),
+      expect.stringContaining('one'), expect.stringContaining('four'),
+    ])
+
+    act(() => { drafts.set(new Set()) })
+    expect(screen.getAllByRole('treeitem').map(row => row.textContent)).toEqual([
+      expect.stringContaining('two'), expect.stringContaining('one'),
+      expect.stringContaining('three'), expect.stringContaining('four'),
+    ])
+    expect(b.store.getSnapshot().sessionOrderByAccount).toEqual({})
+  })
+
+  it('reorders only within one draft partition and preserves saved order when a draft clears', () => {
+    const drafts = createSnapshotStore<ReadonlySet<SessionId>>(new Set([sid('two'), sid('four'), sid('five')]))
+    const sessions = sessionState([
+      summary('one', 5), summary('two', 4), summary('three', 3), summary('four', 2), summary('five', 1),
+    ])
+    const b = mount({
+      useSessions: hook(sessions),
+      useWorkspaces: hook(workspaceState(
+        [workspace('alpha', ['one', 'two', 'three', 'four', 'five'])], [], [sid('two')],
+      )),
+      useDraftSessionIds: bindSnapshotSelector(drafts),
+    })
+    fireEvent.click(screen.getByText('alpha'))
+    const row = (id: string): HTMLElement => document.querySelector(`[data-row-key="session:${id}"]`) as HTMLElement
+    const shown = () => screen.getAllByRole('treeitem').slice(1).map(item => item.textContent)
+    const place = (element: HTMLElement) => {
+      element.getBoundingClientRect = () => ({
+        top: 100, bottom: 134, left: 0, right: 200, width: 200, height: 34, x: 0, y: 100, toJSON: () => ({}),
+      })
+    }
+    expect(shown()).toEqual([
+      expect.stringContaining('two'), expect.stringContaining('four'), expect.stringContaining('five'),
+      expect.stringContaining('one'), expect.stringContaining('three'),
+    ])
+
+    // A draft row ignores a non-draft target and the saved sequence stays empty.
+    place(row('one'))
+    fireEvent.dragStart(row('four'), { dataTransfer: dragData() })
+    fireDrag(row('one'), 'dragOver', 105)
+    fireDrag(row('one'), 'drop', 105)
+    dragEnd(row('four'))
+    expect(b.store.getSnapshot().sessionOrderByAccount.alpha).toBeUndefined()
+
+    // A pinned draft is likewise outside an ordinary draft's drag domain.
+    place(row('two'))
+    fireEvent.dragStart(row('four'), { dataTransfer: dragData() })
+    fireDrag(row('two'), 'dragOver', 105)
+    fireDrag(row('two'), 'drop', 105)
+    dragEnd(row('four'))
+    expect(b.store.getSnapshot().sessionOrderByAccount.alpha).toBeUndefined()
+
+    place(row('five'))
+    fireEvent.dragStart(row('four'), { dataTransfer: dragData() })
+    fireDrag(row('five'), 'dragOver', 130)
+    fireDrag(row('five'), 'drop', 130)
+    dragEnd(row('four'))
+    expect(b.store.getSnapshot().sessionOrderByAccount.alpha).toEqual(['two', 'one', 'three', 'five', 'four'])
+    expect(shown()).toEqual([
+      expect.stringContaining('two'), expect.stringContaining('five'), expect.stringContaining('four'),
+      expect.stringContaining('one'), expect.stringContaining('three'),
+    ])
+
+    act(() => { drafts.set(new Set()) })
+    expect(shown()).toEqual([
+      expect.stringContaining('two'), expect.stringContaining('one'), expect.stringContaining('three'),
+      expect.stringContaining('five'), expect.stringContaining('four'),
+    ])
+    expect(b.store.getSnapshot().sessionOrderByAccount.alpha).toEqual(['two', 'one', 'three', 'five', 'four'])
   })
 
   it('expands a group on click and opens a session row', () => {
